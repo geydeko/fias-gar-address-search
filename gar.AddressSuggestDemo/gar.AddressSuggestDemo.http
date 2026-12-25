@@ -1,0 +1,6 @@
+@gar.AddressSuggestDemo_HostAddress = http://localhost:5109
+
+GET {{gar.AddressSuggestDemo_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

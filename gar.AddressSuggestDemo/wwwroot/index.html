@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Проверка API подсказки адресов</title>
+    <style>
+        body { font-family: system-ui, sans-serif; max-width: 650px; margin: 40px auto; padding: 0 16px; }
+        input { width: 100%; padding: 10px; font-size: 16px; box-sizing: border-box; }
+        ul { list-style: none; padding: 0; margin-top: 8px; border: 1px solid #ddd; border-radius: 4px; }
+        ul:empty { display: none; }
+        li { padding: 10px; border-bottom: 1px solid #eee; cursor: pointer; }
+        li:last-child { border-bottom: none; }
+        li:hover { background: #f5f5f5; }
+        .status { font-size: 13px; color: #666; margin-top: 6px; }
+        .error { color: #c00; }
+    </style>
+</head>
+<body>
+
+    <input type="text" id="addressInput" placeholder="Начните вводить адрес..." autocomplete="off">
+    <div id="status" class="status"></div>
+    <ul id="suggestions"></ul>
+
+    <script>
+        // Укажите URL вашего эндпоинта
+        const API_URL = 'http://localhost:5154/suggest';
+
+        const input = document.getElementById('addressInput');
+        const list = document.getElementById('suggestions');
+        const status = document.getElementById('status');
+
+        let timer;
+        let controller;
+
+        input.addEventListener('input', () => {
+            clearTimeout(timer);
+            const query = input.value.trim();
+
+            if (!query) {
+                list.innerHTML = '';
+                status.textContent = '';
+                return;
+            }
+
+            // Ждем 300 мс после окончания ввода
+            timer = setTimeout(() => fetchSuggestions(query), 300);
+        });
+
+        async function fetchSuggestions(query) {
+            // Отменяем предыдущий незавершенный запрос
+            if (controller) controller.abort();
+            controller = new AbortController();
+
+            status.className = 'status';
+            status.textContent = 'Загрузка...';
+
+            try {
+                console.log(query);
+
+                const response = await fetch(API_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                    body:  '"'+query+'"',
+                    signal: controller.signal
+                });
+                
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}`);
+                }
+
+                const data = await response.json();
+
+                // Поддержка как прямого массива [...], так и обертки { suggestions: [...] }
+                const items = Array.isArray(data) ? data : (data.suggestions || []);
+
+                render(items);
+                status.textContent = items.length ? '' : 'Ничего не найдено';
+            } catch (err) {
+                if (err.name !== 'AbortError') {
+                    status.className = 'status error';
+                    status.textContent = `Ошибка: ${err.message}`;
+                    list.innerHTML = '';
+                }
+            }
+        }
+
+        function render(items) {
+            list.innerHTML = '';
+            items.forEach(item => {
+                const li = document.createElement('li');
+                // Выводим fullName (на случай PascalCase из C# без camelCase сериализации добавлен fallback)
+                const text = item.fullName ?? item.FullName ?? JSON.stringify(item);
+                li.textContent = text;
+                li.onclick = () => {
+                    input.value = text;
+                    list.innerHTML = '';
+                };
+                list.appendChild(li);
+            });
+        }
+    </script>
+</body>
+</html>
