@@ -1,66 +1,170 @@
 using System.Globalization;
 using System.IO.Compression;
-using System.Threading.Tasks.Dataflow;
 using System.Xml;
 using gar.DataAccess;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
+using gar.LoaderApi.Models;
 using Npgsql;
 using NpgsqlTypes;
 
+namespace gar.LoaderApi.Services;
 
-public class FileLoaderService(ILogger<FileLoaderService> logger,
-    IDbConnectionFactory dbConnectionFactory) : IFIleLoaderService
+public class LoaderService(
+    ILogger<LoaderService> logger,
+    DatabaseRepository databaseRepository,
+    IDbConnectionFactory dbConnectionFactory) : ILoaderService
 {
-    private readonly ILogger<FileLoaderService> logger = logger;
-    private readonly IDbConnectionFactory dbConnectionFactory = dbConnectionFactory;
+    private const int MaxDegreeOfParallelism = 4;
 
-    public async Task LoadFiles()
+    private sealed class RegionFiles
     {
-        var zipFiles = Directory.GetFileSystemEntries("/home/alexgeydeko/Downloads/").Where(f=>f.EndsWith("zip"));
- 
-               
-        foreach(var zipFile in zipFiles)
+        public List<string> AddrObjPaths { get; } = [];
+        public List<string> AdmHierarchyPaths { get; } = [];
+        public List<string> HousesPaths { get; } = [];
+        public List<string> ParamsPaths { get; } = [];
+    }
+
+    public async Task CreateDatabase(CancellationToken ct = default)
+    {
+        await databaseRepository.CreateSchemas(ct);
+        await databaseRepository.CreateStagingTables(ct);
+        await databaseRepository.CreateMainTables(ct);
+    }
+
+    public async Task LoadFullArchive(string zipPath, CancellationToken ct = default)
+    {
+        // 1. Группируем пути XML-файлов по кодам регионов за один проход по оглавлению архива
+        var groupedByRegion = GroupArchiveEntriesByRegion(zipPath);
+        var filesByRegion = groupedByRegion.Where(f => f.Key == "50" || f.Key == "77").ToDictionary<string, RegionFiles>();
+        logger.LogInformation("Found {RegionCount} regions in archive", filesByRegion.Count);
+
+        // 2. Обрабатываем каждый регион изолированно через staging-слой
+        foreach (var (regionCode, files) in filesByRegion.OrderBy(x => x.Key, StringComparer.Ordinal))
         {
-           using ZipArchive archive = ZipFile.OpenRead(zipFile);
+            ct.ThrowIfCancellationRequested();
+            logger.LogInformation("Starting region {RegionCode}...", regionCode);
 
-           var entries = archive.Entries.Where(e=>e.FullName.StartsWith("50"));
+            await databaseRepository.TruncateStagingTables(ct);
+            logger.LogInformation("Truncated stagin tables");
 
+            await ProcessEntriesParallelAsync(zipPath, files.AddrObjPaths, ImportAddrObjAsync, logger, ct);
+            await ProcessEntriesParallelAsync(zipPath, files.AdmHierarchyPaths, ImportAdmHierarchyAsync, logger, ct);
+            await ProcessEntriesParallelAsync(zipPath, files.HousesPaths, ImportHousesAsync, logger, ct);
+            await ProcessEntriesParallelAsync(zipPath, files.ParamsPaths, ImportParamsAsync, logger, ct);
 
-           var addObjEntries = entries.Where(e => e.Name.StartsWith("AS_ADDR_OBJ_2"));
-           await Parallel.ForEachAsync(addObjEntries, new ParallelOptions { MaxDegreeOfParallelism = 4 }, async (file, ct) =>
-           {
-                await ImportAddrObjAsync(await file.OpenAsync(), ct);
-           });
+            logger.LogInformation(
+                "Region {RegionCode} loaded to staging (AddrObj: {Addr}, Hierarchy: {Hier}, Houses: {Houses}, Params: {Params})",
+                regionCode,
+                files.AddrObjPaths.Count,
+                files.AdmHierarchyPaths.Count,
+                files.HousesPaths.Count,
+                files.ParamsPaths.Count);
 
-           var hierarchEntries = entries.Where(e => e.Name.StartsWith("AS_ADM_HIERARCHY_2"));
-           await Parallel.ForEachAsync(hierarchEntries, new ParallelOptions { MaxDegreeOfParallelism = 4 }, async (file, ct) =>
-           {
-                await ImportAdmHierarchyAsync(await file.OpenAsync(), ct);
-           });
+            // Переносим данные региона из gar_staging в основные таблицы схемы gar
+            await databaseRepository.UploadAddresses(ct);
+            logger.LogInformation("Addresses uploaded");
 
-           var housesEntries = entries.Where(e => e.Name.StartsWith("AS_HOUSES_2"));
-           await Parallel.ForEachAsync(housesEntries, new ParallelOptions { MaxDegreeOfParallelism = 4 }, async (file, ct) =>
-           {
-                await ImportHousesAsync(await file.OpenAsync(), ct);
-           });
+            await databaseRepository.UploadHouses(ct);
+            logger.LogInformation("Houses uploaded");
+            
+            await databaseRepository.UploadParams(ct);
+            logger.LogInformation("Params uploaded");
 
-           var admParamsEntries = entries.Where(e => e.Name.StartsWith("AS_ADDR_OBJ_PARAMS_2"));
-           await Parallel.ForEachAsync(admParamsEntries, new ParallelOptions { MaxDegreeOfParallelism = 4 }, async (file, ct) =>
-           {
-                await ImportParamsAsync(await file.OpenAsync(), ct);
-           });
+            logger.LogInformation("Region {RegionCode} uploaded to main tables", regionCode);
         }
+
+        // Очищаем staging после последнего региона, чтобы не занимать место на диске
+        await databaseRepository.TruncateStagingTables(ct);
+    }
+
+    public async Task Update(UploadRequest uploadRequest, CancellationToken ct = default)
+    {
+        await databaseRepository.UpdateStatistics(ct);
+    }
+
+    private static Dictionary<string, RegionFiles> GroupArchiveEntriesByRegion(string zipPath)
+    {
+        var result = new Dictionary<string, RegionFiles>(StringComparer.Ordinal);
+
+        using var archive = ZipFile.OpenRead(zipPath);
+        foreach (var entry in archive.Entries)
+        {
+            if (string.IsNullOrEmpty(entry.Name) || !TryGetRegionCode(entry.FullName, out var regionCode))
+                continue;
+
+            if (!result.TryGetValue(regionCode, out var regionFiles))
+            {
+                regionFiles = new RegionFiles();
+                result[regionCode] = regionFiles;
+            }
+
+            if (entry.Name.StartsWith("AS_ADDR_OBJ_2", StringComparison.OrdinalIgnoreCase))
+                regionFiles.AddrObjPaths.Add(entry.FullName);
+            else if (entry.Name.StartsWith("AS_ADM_HIERARCHY_2", StringComparison.OrdinalIgnoreCase))
+                regionFiles.AdmHierarchyPaths.Add(entry.FullName);
+            else if (entry.Name.StartsWith("AS_HOUSES_2", StringComparison.OrdinalIgnoreCase))
+                regionFiles.HousesPaths.Add(entry.FullName);
+            else if (entry.Name.StartsWith("AS_ADDR_OBJ_PARAMS_2", StringComparison.OrdinalIgnoreCase) ||
+                     entry.Name.StartsWith("AS_HOUSES_PARAMS_2", StringComparison.OrdinalIgnoreCase))
+                regionFiles.ParamsPaths.Add(entry.FullName);
+        }
+
+        return result;
+    }
+
+    private static bool TryGetRegionCode(string fullName, out string regionCode)
+    {
+        var sepIndex = fullName.IndexOfAny(['/', '\\']);
+        if (sepIndex > 0)
+        {
+            var folderSpan = fullName.AsSpan(0, sepIndex);
+            if (int.TryParse(folderSpan, out _))
+            {
+                regionCode = folderSpan.ToString();
+                return true;
+            }
+        }
+
+        regionCode = string.Empty;
+        return false;
+    }
+
+    private static async Task ProcessEntriesParallelAsync(
+        string zipPath,
+        IReadOnlyList<string> entryFullNames,
+        Func<Stream, CancellationToken, Task> importFunc,
+        ILogger log,
+        CancellationToken ct)
+    {
+        if (entryFullNames.Count == 0)
+            return;
+
+        var options = new ParallelOptions
+        {
+            MaxDegreeOfParallelism = MaxDegreeOfParallelism,
+            CancellationToken = ct
+        };
+
+        await Parallel.ForEachAsync(entryFullNames, options, async (fullName, token) =>
+        {
+            using var archive = ZipFile.OpenRead(zipPath);
+            var entry = archive.GetEntry(fullName)
+                ?? throw new FileNotFoundException($"Entry '{fullName}' not found in archive.");
+
+            await using var stream = await entry.OpenAsync(token);
+            await importFunc(stream, token);
+            log.LogInformation($"Processed {fullName}");
+        });
+
     }
 
     private async Task ImportXmlAsync(
         string copyCommand,
         string itemElementName,
-        Stream stream, 
+        Stream stream,
         Action<XmlReader, NpgsqlBinaryImporter> writeRow,
         CancellationToken ct = default)
     {
-        using var connection = await dbConnectionFactory.CreateConnectionAsync();
+        await using var connection = await dbConnectionFactory.CreateConnectionAsync();
         await using var writer = await connection.BeginBinaryImportAsync(copyCommand, ct);
 
         var settings = new XmlReaderSettings
@@ -122,7 +226,7 @@ public class FileLoaderService(ILogger<FileLoaderService> logger,
             ) FROM STDIN (FORMAT BINARY)
             """;
 
-        return ImportXmlAsync(sql, "ITEM",  stream, (r, w) =>
+        return ImportXmlAsync(sql, "ITEM", stream, (r, w) =>
         {
             WriteInt64(w, r.GetAttribute("ID"));
             WriteInt64(w, r.GetAttribute("OBJECTID"));
@@ -176,16 +280,14 @@ public class FileLoaderService(ILogger<FileLoaderService> logger,
             WriteInt16(w, r.GetAttribute("ISACTIVE"));
         }, ct);
     }
-
-    public Task ImportParamsAsync(Stream stram, CancellationToken ct = default)
+    public Task ImportParamsAsync(Stream stream, CancellationToken ct = default)
     {
         const string sql = """
             COPY gar_staging.params (
-                id, objectid, changeid, changeidend, typeid, value, updatedate, startdate, enddate
+            id, objectid, changeid, changeidend, typeid, value, updatedate, startdate, enddate
             ) FROM STDIN (FORMAT BINARY)
             """;
-
-        return ImportXmlAsync(sql, "PARAM", stram, (r, w) =>
+        return ImportXmlAsync(sql, "PARAM", stream, (r, w) =>
         {
             WriteInt64(w, r.GetAttribute("ID"));
             WriteInt64(w, r.GetAttribute("OBJECTID"));
@@ -198,26 +300,22 @@ public class FileLoaderService(ILogger<FileLoaderService> logger,
             WriteDate(w, r.GetAttribute("ENDDATE"));
         }, ct);
     }
-
     // --- Вспомогательные методы безопасной записи в бинарный поток ---
     private static void WriteInt64(NpgsqlBinaryImporter w, string? val)
     {
         if (long.TryParse(val, out var res)) w.Write(res, NpgsqlDbType.Bigint);
         else w.WriteNull();
     }
-
     private static void WriteInt16(NpgsqlBinaryImporter w, string? val)
     {
         if (short.TryParse(val, out var res)) w.Write(res, NpgsqlDbType.Smallint);
         else w.WriteNull();
     }
-
     private static void WriteUuid(NpgsqlBinaryImporter w, string? val)
     {
         if (Guid.TryParse(val, out var res)) w.Write(res, NpgsqlDbType.Uuid);
         else w.WriteNull();
     }
-
     private static void WriteDate(NpgsqlBinaryImporter w, string? val)
     {
         if (DateOnly.TryParseExact(val, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var res))
@@ -225,19 +323,23 @@ public class FileLoaderService(ILogger<FileLoaderService> logger,
         else
             w.WriteNull();
     }
-
     private static void WriteText(NpgsqlBinaryImporter w, string? val)
     {
         if (val is not null) w.Write(val, NpgsqlDbType.Text);
         else w.WriteNull();
     }
-
     private static void WriteVarchar(NpgsqlBinaryImporter w, string? val)
     {
         if (val is not null) w.Write(val, NpgsqlDbType.Varchar);
         else w.WriteNull();
     }
+
+    public async Task CreateIndexes(CancellationToken ct = default)
+    {
+        await databaseRepository.CreateIndexes(ct);
+        logger.LogInformation("Created indexes");
+
+        await databaseRepository.UpdateStatistics(ct);
+        logger.LogInformation("Updated statistics"); 
+    }
 }
-
-
-

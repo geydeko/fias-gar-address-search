@@ -1,5 +1,6 @@
 using gar.DataAccess;
 using gar.SearchApi.Services;
+using gar.SearchApi.Models;
 using Microsoft.AspNetCore.Mvc;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -37,9 +38,9 @@ if (app.Environment.IsDevelopment())
 
 //app.UseHttpsRedirection();
 
-app.MapPost("/suggest", async ([FromBody] string address, ISuggestionService searchService) =>
+app.MapPost("/suggest", async ([FromBody] DaDataSuggestionRequest request, ISuggestionService searchService) =>
 {
-    return await searchService.Suggest(address);
+    return await searchService.Suggest(request.Query);
 });
 
 app.Run();

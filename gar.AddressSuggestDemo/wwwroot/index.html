@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <title>Проверка API подсказки адресов</title>
     <style>
-        body { font-family: system-ui, sans-serif; max-width: 650px; margin: 40px auto; padding: 0 16px; }
-        input { width: 100%; padding: 10px; font-size: 16px; box-sizing: border-box; }
+        body { font-family: system-ui, sans-serif; max-width: 750px; margin: 40px auto; padding: 0 16px; color: #222; }
+        input { width: 100%; padding: 10px; font-size: 16px; box-sizing: border-box; border: 1px solid #ccc; border-radius: 4px; }
         ul { list-style: none; padding: 0; margin-top: 8px; border: 1px solid #ddd; border-radius: 4px; }
         ul:empty { display: none; }
         li { padding: 10px; border-bottom: 1px solid #eee; cursor: pointer; }
@@ -13,6 +13,16 @@
         li:hover { background: #f5f5f5; }
         .status { font-size: 13px; color: #666; margin-top: 6px; }
         .error { color: #c00; }
+
+        /* Стили для блока деталей */
+        .details { margin-top: 24px; padding: 16px; border: 1px solid #ddd; border-radius: 6px; background: #fafafa; }
+        .details:empty { display: none; }
+        .details h3 { margin: 0 0 12px 0; font-size: 18px; }
+        .details-grid { display: grid; grid-template-columns: 200px 1fr; gap: 8px 12px; font-size: 14px; margin-bottom: 16px; }
+        .details-label { color: #666; font-weight: 500; }
+        .details-value { word-break: break-word; }
+        details summary { cursor: pointer; font-size: 14px; color: #0066cc; user-select: none; }
+        pre { background: #272822; color: #f8f8f2; padding: 12px; border-radius: 4px; overflow-x: auto; font-size: 13px; margin-top: 8px; }
     </style>
 </head>
 <body>
@@ -20,6 +30,7 @@
     <input type="text" id="addressInput" placeholder="Начните вводить адрес..." autocomplete="off">
     <div id="status" class="status"></div>
     <ul id="suggestions"></ul>
+    <div id="details" class="details"></div>
 
     <script>
         // Укажите URL вашего эндпоинта
@@ -28,6 +39,7 @@
         const input = document.getElementById('addressInput');
         const list = document.getElementById('suggestions');
         const status = document.getElementById('status');
+        const details = document.getElementById('details');
 
         let timer;
         let controller;
@@ -35,10 +47,10 @@
         input.addEventListener('input', () => {
             clearTimeout(timer);
             const query = input.value.trim();
-
             if (!query) {
                 list.innerHTML = '';
                 status.textContent = '';
+                details.innerHTML = '';
                 return;
             }
 
@@ -55,12 +67,10 @@
             status.textContent = 'Загрузка...';
 
             try {
-                console.log(query);
-
                 const response = await fetch(API_URL, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-                    body:  '"'+query+'"',
+                    body: JSON.stringify({query}),
                     signal: controller.signal
                 });
                 
@@ -69,9 +79,10 @@
                 }
 
                 const data = await response.json();
+                const suggestions = data.suggestions !== undefined ? data.suggestions : data;
 
                 // Поддержка как прямого массива [...], так и обертки { suggestions: [...] }
-                const items = Array.isArray(data) ? data : (data.suggestions || []);
+                const items = Array.isArray(suggestions) ? suggestions : [];
 
                 render(items);
                 status.textContent = items.length ? '' : 'Ничего не найдено';
@@ -88,15 +99,66 @@
             list.innerHTML = '';
             items.forEach(item => {
                 const li = document.createElement('li');
-                // Выводим fullName (на случай PascalCase из C# без camelCase сериализации добавлен fallback)
-                const text = item.fullName ?? item.FullName ?? JSON.stringify(item);
+                const text = item.value;
                 li.textContent = text;
                 li.onclick = () => {
                     input.value = text;
                     list.innerHTML = '';
+                    renderDetails(item);
                 };
                 list.appendChild(li);
             });
+        }
+
+        function renderDetails(item) {
+            const d = item.data || {};
+            
+            const fields = [
+                ['Значение (value)', item.value],
+                ['Полное (unrestricted_value)', item.unrestricted_value],
+                ['Индекс', d.postal_code],
+                ['Регион', d.region_with_type],
+                ['Район', d.area_with_type],
+                ['Город', d.city_with_type],
+                ['Населенный пункт', d.settlement_with_type],
+                ['Улица', d.street_with_type],
+                ['Дом', [d.house_type, d.house].filter(Boolean).join(' ')],
+                ['Корпус / Строение', [d.block_type, d.block].filter(Boolean).join(' ')],
+                ['Квартира', [d.flat_type, d.flat].filter(Boolean).join(' ')],
+                ['ФИАС ID', d.fias_id],
+                ['Уровень ФИАС', d.fias_level],
+                ['КЛАДР ID', d.kladr_id],
+                ['ОКТМО / ОКАТО', [d.oktmo, d.okato].filter(Boolean).join(' / ')],
+                ['Код ИФНС', d.tax_office],
+                ['Кадастровый номер', d.cadastre_number || d.house_cadastre_number],
+                ['Координаты', (d.geo_lat && d.geo_lon) ? `${d.geo_lat}, ${d.geo_lon}` : null]
+            ];
+
+            // Оставляем только заполненные поля
+            const rowsHtml = fields
+                .filter(([, val]) => val !== null && val !== undefined && val !== '')
+                .map(([label, val]) => `
+                    <div class="details-label">${escapeHtml(label)}</div>
+                    <div class="details-value">${escapeHtml(String(val))}</div>
+                `)
+                .join('');
+
+            details.innerHTML = `
+                <h3>Детали выбранного адреса</h3>
+                <div class="details-grid">${rowsHtml}</div>
+                <details open>
+                    <summary>Полный JSON ответа (item)</summary>
+                    <pre>${escapeHtml(JSON.stringify(item, null, 2))}</pre>
+                </details>
+            `;
+        }
+
+        function escapeHtml(str) {
+            return str
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
         }
     </script>
 </body>

@@ -3,10 +3,10 @@ namespace gar.Models;
 using System.Text.Json.Serialization;
 
 
-public record Address
+public record DaDataAddress
 {
     [JsonPropertyName("full_address")]
-    public string? FullAddress {get;set;}
+    public string? FullAddress { get; set; }
 
     [JsonPropertyName("postal_code")]
     public string? PostalCode { get; set; }
@@ -276,4 +276,98 @@ public record Address
     [JsonPropertyName("oktmo")]
     public string? Oktmo { get; set; }
 
+
+    [JsonPropertyName("tax_office")]
+    public string? TaxOffice { get; set; }
+
+    [JsonPropertyName("tax_office_legal")]
+    public string? TaxOfficeLegal { get; set; }
+
+    [JsonPropertyName("timezone")]
+    public string? Timezone { get; set; }
+
+    // Координаты и геоданные
+    [JsonPropertyName("geo_lat")]
+    public string? GeoLat { get; set; }
+
+    [JsonPropertyName("geo_lon")]
+    public string? GeoLon { get; set; }
+
+    [JsonPropertyName("beltway_hit")]
+    public string? BeltwayHit { get; set; }
+
+    [JsonPropertyName("beltway_distance")]
+    public string? BeltwayDistance { get; set; }
+
+    [JsonPropertyName("qc_geo")]
+    public string? QcGeo { get; set; }
+
+    [JsonPropertyName("qc_complete")]
+    public string? QcComplete { get; set; }
+
+    [JsonPropertyName("qc_house")]
+    public string? QcHouse { get; set; }
+
+    [JsonPropertyName("qc")]
+    public string? Qc { get; set; }
+
+    // Списки и сложные объекты (зависят от тарифа)
+    [JsonPropertyName("history_values")]
+    public List<string>? HistoryValues { get; set; }
+
+    [JsonPropertyName("metro")]
+    public List<DaDataMetroStation>? Metro { get; set; }
+
+    [JsonPropertyName("divisions")]
+    public DaDataDivisions? Divisions { get; set; }
+
+}
+
+
+public class DaDataMetroStation
+{
+    [JsonPropertyName("name")]
+    public string? Name { get; set; }
+
+    [JsonPropertyName("line")]
+    public string? Line { get; set; }
+
+    [JsonPropertyName("distance")]
+    public double? Distance { get; set; }
+}
+
+public class DaDataDivisions
+{
+    [JsonPropertyName("administrative")]
+    public DaDataDivision? Administrative { get; set; }
+}
+
+public class DaDataDivision
+{
+    [JsonPropertyName("area")]
+    public DaDataDivisionItem? Area { get; set; }
+    [JsonPropertyName("sub_area")]
+    public DaDataDivisionItem? SubArea { get; set; }
+    [JsonPropertyName("city")]
+    public DaDataDivisionItem? City { get; set; }
+    [JsonPropertyName("settlement")]
+    public DaDataDivisionItem? Settlement { get; set; }
+    [JsonPropertyName("city_district")]
+    public DaDataDivisionItem? CityDistrict { get; set; }
+}
+
+public class DaDataDivisionItem
+{
+    [JsonPropertyName("fias_id")]
+    public string? FiasId { get; set; }
+    [JsonPropertyName("kladr_id")]
+    public string? KladrId { get; set; }
+    [JsonPropertyName("type")]
+    public string? Type { get; set; }
+    [JsonPropertyName("type_full")]
+    public string? TypeFull { get; set; }
+    [JsonPropertyName("name")]
+    public string? Name { get; set; }
+    [JsonPropertyName("name_with_type")]
+    public string? NameWithType { get; set; }
 }

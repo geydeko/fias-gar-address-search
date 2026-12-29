@@ -1,0 +1,15 @@
+@gar.LoaderApi_HostAddress = http://localhost:5084
+
+POST {{gar.LoaderApi_HostAddress}}/create/
+###
+
+
+POST {{gar.LoaderApi_HostAddress}}/initial/
+Content-Type: application/json
+
+"/home/alexgeydeko/Downloads/gar_xml.zip"
+###
+ 
+POST {{gar.LoaderApi_HostAddress}}/index/
+###
+ 

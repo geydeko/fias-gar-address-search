@@ -1,8 +1,7 @@
 <Solution>
-  <Folder Name="/loader/">
-    <Project Path="loader/src.csproj" />
-  </Folder>
+  <Folder Name="/loader/" />
   <Project Path="gar.DataAccess/gar.DataAccess.csproj" />
+  <Project Path="gar.LoaderApi/gar.LoaderApi.csproj" />
   <Project Path="gar.Models/gar.Models.csproj" />
   <Project Path="gar.SearchApi/gar.SearchApi.csproj" />
 
