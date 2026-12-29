@@ -89,8 +89,8 @@ public class DatabaseRepository(IDbConnectionFactory dbConnectionFactory)
     public async Task CreateSchemas(CancellationToken ct = default)
     {
         const string sql = """
-            -- CREATE EXTENSION IF NOT EXISTS ltree;
-            -- CREATE EXTENSION IF NOT EXISTS pg_trgm;
+            CREATE EXTENSION IF NOT EXISTS ltree;
+            CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
             CREATE SCHEMA IF NOT EXISTS gar_staging;
             CREATE SCHEMA IF NOT EXISTS gar;
@@ -130,7 +130,7 @@ public class DatabaseRepository(IDbConnectionFactory dbConnectionFactory)
         );
 
         -- 2. Муниципальная иерархия (AS_MUN_HIERARCHY_*.XML)
-        DROP TABLE IF EXISTS gar_staging.mun_hierarchy
+        DROP TABLE IF EXISTS gar_staging.mun_hierarchy;
         CREATE UNLOGGED TABLE gar_staging.mun_hierarchy (
             id          bigint,
             objectid    bigint,

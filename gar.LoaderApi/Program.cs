@@ -38,9 +38,9 @@ app.MapPost("/create", async (ILoaderService loaderService) =>
   await SingleExecution(() => loaderService.CreateDatabase());
 });
 
-app.MapPost("/initial", async ([FromBody] string zipPath, ILoaderService loaderService) =>
+app.MapPost("/initial", async ([FromBody] InitialLoadRequest initialLoadRequest, ILoaderService loaderService) =>
 {
-    await SingleExecution(() => loaderService.LoadFullArchive(zipPath));
+    await SingleExecution(() => loaderService.LoadFullArchive(initialLoadRequest));
 });
 
 app.MapPost("/index", async(ILoaderService loaderService) =>

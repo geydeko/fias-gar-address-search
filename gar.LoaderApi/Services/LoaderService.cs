@@ -30,11 +30,19 @@ public class LoaderService(
         await databaseRepository.CreateMainTables(ct);
     }
 
-    public async Task LoadFullArchive(string zipPath, CancellationToken ct = default)
+    public async Task LoadFullArchive(InitialLoadRequest initialLoadRequest, CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(initialLoadRequest);
+
         // 1. Группируем пути XML-файлов по кодам регионов за один проход по оглавлению архива
-        var groupedByRegion = GroupArchiveEntriesByRegion(zipPath);
-        var filesByRegion = groupedByRegion.Where(f => f.Key == "50" || f.Key == "77").ToDictionary<string, RegionFiles>();
+        var groupedByRegion = GroupArchiveEntriesByRegion(initialLoadRequest.ZipPath);
+
+
+        var filesByRegion = (initialLoadRequest.Regions.Length > 0)?
+              groupedByRegion.Where(f => initialLoadRequest.Regions.Contains(f.Key)).ToDictionary<string, RegionFiles>():
+              groupedByRegion;
+
+
         logger.LogInformation("Found {RegionCount} regions in archive", filesByRegion.Count);
 
         // 2. Обрабатываем каждый регион изолированно через staging-слой
@@ -46,10 +54,10 @@ public class LoaderService(
             await databaseRepository.TruncateStagingTables(ct);
             logger.LogInformation("Truncated stagin tables");
 
-            await ProcessEntriesParallelAsync(zipPath, files.AddrObjPaths, ImportAddrObjAsync, logger, ct);
-            await ProcessEntriesParallelAsync(zipPath, files.AdmHierarchyPaths, ImportAdmHierarchyAsync, logger, ct);
-            await ProcessEntriesParallelAsync(zipPath, files.HousesPaths, ImportHousesAsync, logger, ct);
-            await ProcessEntriesParallelAsync(zipPath, files.ParamsPaths, ImportParamsAsync, logger, ct);
+            await ProcessEntriesParallelAsync(initialLoadRequest.ZipPath, files.AddrObjPaths, ImportAddrObjAsync, logger, ct);
+            await ProcessEntriesParallelAsync(initialLoadRequest.ZipPath, files.AdmHierarchyPaths, ImportAdmHierarchyAsync, logger, ct);
+            await ProcessEntriesParallelAsync(initialLoadRequest.ZipPath, files.HousesPaths, ImportHousesAsync, logger, ct);
+            await ProcessEntriesParallelAsync(initialLoadRequest.ZipPath, files.ParamsPaths, ImportParamsAsync, logger, ct);
 
             logger.LogInformation(
                 "Region {RegionCode} loaded to staging (AddrObj: {Addr}, Hierarchy: {Hier}, Houses: {Houses}, Params: {Params})",

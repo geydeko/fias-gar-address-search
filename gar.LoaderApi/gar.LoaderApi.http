@@ -7,7 +7,10 @@ POST {{gar.LoaderApi_HostAddress}}/create/
 POST {{gar.LoaderApi_HostAddress}}/initial/
 Content-Type: application/json
 
-"/home/alexgeydeko/Downloads/gar_xml.zip"
+{
+    "zipPath": "/home/alexgeydeko/Downloads/gar_xml.zip", 
+    "regions": ["77", "50", "02"]
+}
 ###
  
 POST {{gar.LoaderApi_HostAddress}}/index/
