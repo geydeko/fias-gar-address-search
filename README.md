@@ -1,7 +1,7 @@
-Сервис подсказок по адресам в стиле DaData suggestions.
+Сервисы подсказок по адресам в стиле DaData suggestions.
 Требуются Postgres 16 и dotnet 10.
 
-Первоначальная загрузка данных - gar.LoaderApi
+# Первоначальная загрузка данных - gar.LoaderApi
  * POST /create
    Создает новые схемы и устанавливает расширения PG
  * POST /initial
@@ -18,7 +18,7 @@
  * POST /index
      По окончанию загрузки создает поисковые индексы
 
-Сервис поиска gar.SearchApi 
+# Сервис поиска gar.SearchApi 
   Пример запроса:
   POST {{gar.SearchApi_HostAddress}}/suggest/
   Content-Type: application/json
@@ -41,10 +41,11 @@
         "country": "Россия",
         "country_iso_code": "RU",
         "region": "г. Москва",
+
       
         ...
         }
         }]
   ```
 
-gar.AddressSuggestDemo - маленький одностраничник для тестирования gar.SearchApi
+# gar.AddressSuggestDemo - маленький одностраничник для тестирования gar.SearchApi
