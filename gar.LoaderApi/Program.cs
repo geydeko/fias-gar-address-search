@@ -43,6 +43,11 @@ app.MapPost("/initial", async ([FromBody] InitialLoadRequest initialLoadRequest,
     await SingleExecution(() => loaderService.LoadFullArchive(initialLoadRequest));
 });
 
+app.MapPost("/cleanup", async(ILoaderService loaderService) =>
+{
+   await SingleExecution(() => loaderService.CleanupDatabase()); 
+});
+
 app.MapPost("/index", async(ILoaderService loaderService) =>
 {
     await SingleExecution(() => loaderService.CreateIndexes());  

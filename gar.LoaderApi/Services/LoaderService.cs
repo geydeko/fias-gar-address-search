@@ -136,6 +136,12 @@ public class LoaderService(
         return false;
     }
 
+    public async Task CleanupDatabase(CancellationToken ct)
+    {
+        await databaseRepository.TruncateTables(ct);
+        await databaseRepository.DropIndexes(ct);
+    }
+
     private static async Task ProcessEntriesParallelAsync(
         string zipPath,
         IReadOnlyList<string> entryFullNames,

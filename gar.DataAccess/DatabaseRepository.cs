@@ -77,13 +77,7 @@ public class DatabaseRepository(IDbConnectionFactory dbConnectionFactory)
             COMMENT ON COLUMN gar.params.value IS 'Значение параметра';
         """;
 
-        using var connection = await dbConnectionFactory.CreateConnectionAsync(ct);
-
-        var cmd = new CommandDefinition(
-            sql,
-            cancellationToken: ct);
-
-        await connection.ExecuteAsync(cmd);
+        await ExecuteCommand(sql, ct);
     }
 
     public async Task CreateSchemas(CancellationToken ct = default)
@@ -95,13 +89,8 @@ public class DatabaseRepository(IDbConnectionFactory dbConnectionFactory)
             CREATE SCHEMA IF NOT EXISTS gar_staging;
             CREATE SCHEMA IF NOT EXISTS gar;
             """;
-        using var connection = await dbConnectionFactory.CreateConnectionAsync(ct);
-
-        var cmd = new CommandDefinition(
-            sql,
-            cancellationToken: ct);
-
-        await connection.ExecuteAsync(cmd);
+        
+        await ExecuteCommand(sql, ct);
     }
 
     public async Task CreateStagingTables(CancellationToken ct)
@@ -203,13 +192,7 @@ public class DatabaseRepository(IDbConnectionFactory dbConnectionFactory)
         );
         """;
 
-        using var connection = await dbConnectionFactory.CreateConnectionAsync(ct);
-
-        var cmd = new CommandDefinition(
-            sql,
-            cancellationToken: ct);
-
-        await connection.ExecuteAsync(cmd);
+        await ExecuteCommand(sql, ct);
     }
 
     public async Task CreateIndexes(CancellationToken ct = default)
@@ -259,13 +242,8 @@ public class DatabaseRepository(IDbConnectionFactory dbConnectionFactory)
             CREATE INDEX IF NOT EXISTS idx_gar_params_type_value ON gar.params (type_id, value)
             WHERE type_id IN (5, 8, 10, 11); -- Индексируем только поисковые типы (индекс, кадастр, КЛАДР) для экономии места
         """;
-        using var connection = await dbConnectionFactory.CreateConnectionAsync(ct);
-
-        var cmd = new CommandDefinition(
-            sql,
-            cancellationToken: ct);
-
-        await connection.ExecuteAsync(cmd);
+        
+        await ExecuteCommand(sql, ct);
     }
 
     public async Task UpdateStatistics(CancellationToken ct = default)
@@ -277,13 +255,7 @@ public class DatabaseRepository(IDbConnectionFactory dbConnectionFactory)
             ANALYZE gar.params;
         """;
 
-        using var connection = await dbConnectionFactory.CreateConnectionAsync(ct);
-
-        var cmd = new CommandDefinition(
-            sql,
-            cancellationToken: ct);
-
-        await connection.ExecuteAsync(cmd);
+        await ExecuteCommand(sql, ct);
     }
 
     public async Task TruncateStagingTables(CancellationToken ct)
@@ -296,13 +268,7 @@ public class DatabaseRepository(IDbConnectionFactory dbConnectionFactory)
             TRUNCATE gar_staging.addr_obj;
         """;
 
-        using var connection = await dbConnectionFactory.CreateConnectionAsync(ct);
-
-        var cmd = new CommandDefinition(
-            sql,
-            cancellationToken: ct);
-
-        await connection.ExecuteAsync(cmd);
+        await ExecuteCommand(sql, ct);
     }
 
     public async Task UploadAddresses(CancellationToken ct)
@@ -321,13 +287,26 @@ public class DatabaseRepository(IDbConnectionFactory dbConnectionFactory)
                     -- Формируем путь (если используете ltree)
                     ao.objectid::text AS path_str,
                     
-                    -- Формируем строку адреса ("г Москва" или "обл Московская")
-                    TRIM(CONCAT_WS(' ', ao.typename, ao.name)) AS full_address,
+                    -- Формируем строку адреса с учетом правил для типа региона:
+                    -- Для республик и городов фед. значения тип ставим ПЕРЕД названием ("г Москва", "Респ Татарстан"),
+                    -- для областей, краев и прочих — ПОСЛЕ ("Московская обл", "Краснодарский край")
+                    CASE 
+                        WHEN LOWER(TRIM(ao.typename)) IN ('респ.', 'республика', 'г.', 'город') 
+                            THEN TRIM(CONCAT_WS(' ', ao.typename, ao.name))
+                        ELSE 
+                            TRIM(CONCAT_WS(' ', ao.name, ao.typename))
+                    END AS full_address,
+                    
                     ao.name AS short_name,
                     ao.typename AS type_name,
                     
-                    -- Структурированные поля (заполняем только регион, остальное пока NULL)
-                    TRIM(CONCAT_WS(' ', ao.typename, ao.name))::varchar(150) AS region_name,
+                    -- Структурированные поля (приводим region_name к тому же формату, что и full_address)
+                    CASE 
+                        WHEN LOWER(TRIM(ao.typename)) IN ('респ', 'республика', 'г', 'город') 
+                            THEN TRIM(CONCAT_WS(' ', ao.typename, ao.name))
+                        ELSE 
+                            TRIM(CONCAT_WS(' ', ao.name, ao.typename))
+                    END::varchar(150) AS region_name,
                     NULL::varchar(150) AS area_name,
                     NULL::varchar(150) AS city_name,
                     NULL::varchar(150) AS settlement_name,
@@ -335,8 +314,12 @@ public class DatabaseRepository(IDbConnectionFactory dbConnectionFactory)
                 FROM gar_staging.addr_obj ao
                 JOIN gar_staging.adm_hierarchy h ON h.objectid = ao.objectid
                 WHERE ao.level = 1 
-                -- В ГАР у корневого элемента parentobjid обычно равен 0 или NULL
-                AND (h.parentobjid = 0 OR h.parentobjid IS NULL) and h.regioncode is not null
+                AND (h.parentobjid = 0 OR h.parentobjid IS NULL) 
+                AND h.regioncode IS NOT NULL
+                -- Рекомендуется также проверять актуальность самого региона, чтобы не тянуть дубли переименованных регионов
+                AND ao.isactive = 1 
+                AND ao.isactual = 1
+                AND h.isactive = 1
 
                 UNION ALL
 
@@ -393,7 +376,7 @@ public class DatabaseRepository(IDbConnectionFactory dbConnectionFactory)
                 parent_object_id,
                 level,
                 region_code,
-                path_str::ltree, -- Если расширение ltree не установлено, уберите ::ltree и поменяйте тип колонки на TEXT
+                path_str::ltree,
                 full_address,
                 -- Очищаем поисковую строку: убираем запятые/точки, схлопываем пробелы, переводим в нижний регистр
                 LOWER(TRIM(REGEXP_REPLACE(full_address, '[.,]+', ' ', 'g'))),
@@ -409,13 +392,7 @@ public class DatabaseRepository(IDbConnectionFactory dbConnectionFactory)
             ON CONFLICT (object_id) DO NOTHING;
         """;
 
-        using var connection = await dbConnectionFactory.CreateConnectionAsync(ct);
-
-        var cmd = new CommandDefinition(
-            sql,
-            cancellationToken: ct);
-
-        await connection.ExecuteAsync(cmd);
+        await ExecuteCommand(sql, ct);
     }
 
     public async Task UploadHouses(CancellationToken ct)
@@ -456,13 +433,8 @@ public class DatabaseRepository(IDbConnectionFactory dbConnectionFactory)
             ORDER BY h.objectid, h.updatedate DESC
             ON CONFLICT (objectid) DO NOTHING;
         """;
-        using var connection = await dbConnectionFactory.CreateConnectionAsync(ct);
 
-        var cmd = new CommandDefinition(
-            sql,
-            cancellationToken: ct);
-
-        await connection.ExecuteAsync(cmd);        
+        await ExecuteCommand(sql, ct);        
     }
 
     public async Task UploadParams(CancellationToken ct)
@@ -482,7 +454,62 @@ public class DatabaseRepository(IDbConnectionFactory dbConnectionFactory)
             AND p.value <> ''
             ORDER BY p.objectid, p.typeid, p.updatedate DESC, p.changeid DESC;
         """;
+        
+        await ExecuteCommand(sql, ct);
+    }
 
+    public async Task TruncateTables(CancellationToken ct)
+    {
+        const string sql = """
+            DO $$
+            DECLARE
+                tables_list TEXT;
+            BEGIN
+                SELECT string_agg(quote_ident(schemaname) || '.' || quote_ident(tablename), ', ')
+                INTO tables_list
+                FROM pg_tables
+                WHERE schemaname = 'gar';
+
+                IF tables_list IS NOT NULL THEN
+                    RAISE NOTICE 'Truncating tables: %', tables_list;
+                    EXECUTE 'TRUNCATE TABLE ' || tables_list || ' RESTART IDENTITY CASCADE';
+                END IF;
+            END $$;
+        """;
+
+        await ExecuteCommand(sql, ct);
+    }
+
+    public async Task DropIndexes(CancellationToken ct)
+    {
+        const string sql = """
+          DO $$
+            DECLARE
+                r RECORD;
+            BEGIN
+                FOR r IN
+                    SELECT quote_ident(n.nspname) || '.' || quote_ident(i.relname) AS idx_full_name
+                    FROM pg_index ix
+                    JOIN pg_class i ON i.oid = ix.indexrelid
+                    JOIN pg_class t ON t.oid = ix.indrelid
+                    JOIN pg_namespace n ON n.oid = t.relnamespace
+                    WHERE n.nspname = 'gar'
+                    AND NOT ix.indisprimary
+                    AND NOT EXISTS (
+                        SELECT 1 FROM pg_constraint c WHERE c.conindid = i.oid
+                    )
+                LOOP
+                    RAISE NOTICE 'Dropping index: %', r.idx_full_name;
+                    EXECUTE 'DROP INDEX IF EXISTS ' || r.idx_full_name;
+                END LOOP;
+            END $$;
+        """;
+
+        await ExecuteCommand(sql, ct);
+    }
+
+    private async Task ExecuteCommand(string sql, CancellationToken ct = default)
+    {
         using var connection = await dbConnectionFactory.CreateConnectionAsync(ct);
 
         var cmd = new CommandDefinition(
@@ -490,6 +517,5 @@ public class DatabaseRepository(IDbConnectionFactory dbConnectionFactory)
             cancellationToken: ct);
 
         await connection.ExecuteAsync(cmd);
-
     }
 }
