@@ -4,12 +4,16 @@ POST {{gar.LoaderApi_HostAddress}}/create/
 ###
 
 
+POST {{gar.LoaderApi_HostAddress}}/cleanup/
+###
+
+
 POST {{gar.LoaderApi_HostAddress}}/initial/
 Content-Type: application/json
 
 {
     "zipPath": "/home/alexgeydeko/Downloads/gar_xml.zip", 
-    "regions": ["77", "50", "02"]
+    "regions": ["77"]
 }
 ###
  
